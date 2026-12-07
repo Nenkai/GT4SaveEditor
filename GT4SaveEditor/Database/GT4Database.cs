@@ -15,6 +15,9 @@ namespace GT4SaveEditor.Database
 
         public bool Connected { get; set; }
 
+        /// <summary>Why the last CreateConnection failed (for headless callers).</summary>
+        public Exception LastError { get; private set; }
+
         private Dictionary<int, CachedCar> _cachedCarsByCode = [];
         private Dictionary<string, CachedCar> _cachedCarsByLabel = [];
         private Dictionary<(int, int), uint> _cachedVariationColors = [];
@@ -61,6 +64,7 @@ namespace GT4SaveEditor.Database
             }
             catch (Exception e)
             {
+                LastError = e;
                 Connected = false;
                 return false;
             }
@@ -93,7 +97,8 @@ namespace GT4SaveEditor.Database
                     {
                         int dbCode = res.GetInt32(0);
                         string carName = res.GetString(1);
-                        _cachedCarsByCode[dbCode].Name = carName;
+                        if (_cachedCarsByCode.TryGetValue(dbCode, out CachedCar named)) // some databases name rows GENERIC_CAR lacks
+                            named.Name = carName;
                     }
                 }
 
@@ -108,7 +113,8 @@ namespace GT4SaveEditor.Database
                         if (spl.Length != 2 || !int.TryParse(spl[1], out int variationRowId))
                             continue;
 
-                        _cachedCarsByLabel[label].VariationID = variationRowId;
+                        if (_cachedCarsByLabel.TryGetValue(label, out CachedCar varied))
+                            varied.VariationID = variationRowId;
                     }
                 }
             }
@@ -130,7 +136,13 @@ namespace GT4SaveEditor.Database
 
             if (_cachedRacesByLabel.Count == 0)
             {
-                var res = ExecuteQuery($"SELECT Label, _rowid_, CourseID, RaceMode FROM RACE");
+                // The bundled databases have no RaceMode column (the query used to fail and leave the editor without
+                // its database); the mode is only shown, so it is read when present and left empty otherwise.
+                bool hasRaceMode = false;
+                var columns = ExecuteQuery("PRAGMA table_info(RACE)");
+                while (columns.Read())
+                    hasRaceMode |= columns.GetString(1) == "RaceMode";
+                var res = ExecuteQuery(hasRaceMode ? "SELECT Label, _rowid_, CourseID, RaceMode FROM RACE" : "SELECT Label, _rowid_, CourseID, '' FROM RACE");
                 if (res.HasRows)
                 {
                     while (res.Read())
